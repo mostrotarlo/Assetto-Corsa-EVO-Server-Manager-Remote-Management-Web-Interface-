@@ -9,7 +9,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
-APP_VERSION = "v1.5.0"
+APP_VERSION = "v1.6.0"
 NEW_FILES = (
     "EVO Web Server Manager Control Panel.exe",
     "EVO Web Server Manager Engine.exe",
@@ -37,14 +37,28 @@ def looks_like_existing_install(folder: Path) -> bool:
 
 
 def migrate_folder(target: Path, source: Path) -> list[str]:
-    """Copy the v1.5 files, then remove only recognized legacy executables."""
+    """Keep the old files in a separate backup and restore on copy failure."""
+    import tempfile
+    import os
+    backup = Path(tempfile.mkdtemp(prefix="manager-backup-", dir=target))
     for name in NEW_FILES:
-        shutil.copy2(source / name, target / name)
-    removed = []
-    for old_executable in legacy_executables(target):
-        removed.append(old_executable.name)
-        old_executable.unlink()
-    return removed
+        if (target / name).is_file():
+            shutil.copy2(target / name, backup / name)
+        shutil.copy2(source / name, backup / ("new-" + name))
+    applied = []
+    try:
+        for name in NEW_FILES:
+            os.replace(backup / ("new-" + name), target / name)
+            applied.append(name)
+    except Exception:
+        for name in reversed(applied):
+            if (backup / name).exists():
+                shutil.copy2(backup / name, target / name)
+            else:
+                (target / name).unlink()
+        raise
+    # Do not delete recognized legacy executables; retain them for rollback.
+    return []
 
 
 def install() -> None:
@@ -73,7 +87,7 @@ def install() -> None:
         f"Install {APP_VERSION}",
         "The installer will preserve app_config.json, the servers folder, logs and results.\n\n"
         "It will copy the new Control Panel, Engine and manual.\n\n"
-        f"Legacy executables to remove:\n{removal_text}\n\nContinue?",
+        f"Legacy executables will be retained for rollback:\n{removal_text}\n\nContinue?",
     ):
         return
     try:

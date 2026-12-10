@@ -16,6 +16,8 @@ import webbrowser
 from tkinter import filedialog, messagebox
 
 from config_store import APP_VERSION, app_dir, load_config, runtime_dir, save_config
+from server_content import migrate_installation, read_json
+from pathlib import Path
 
 
 BASE_DIR = app_dir()
@@ -175,8 +177,73 @@ if "--autostart" in sys.argv:
     raise SystemExit(autostart_mode())
 
 
-config = load_config()
 root = tk.Tk()
+root.withdraw()
+
+def first_launch():
+    marker = Path(BASE_DIR) / ".setup-v1.6.0"
+    if marker.exists():
+        return True
+    current = Path(BASE_DIR) / "app_config.json"
+    if current.exists():
+        try:
+            read_json(current)
+        except (OSError, ValueError):
+            messagebox.showerror("Existing installation", "app_config.json is invalid. Restore it from a backup first.", parent=root)
+            return False
+        if not messagebox.askokcancel("Existing installation",
+            "Existing settings and servers were found. Keep them and continue with v1.6.0?\n"
+            "No servers, logs or mods will be removed.", parent=root):
+            return False
+    else:
+        answer = messagebox.askyesnocancel("Welcome to EVO Web Server Manager",
+            "Do you want to import a previous installation?\n\n"
+            "Yes: choose your old folder and copy settings, servers, mod catalogues, logs and results.\n"
+            "No: start with a fresh installation.", parent=root)
+        if answer is None:
+            return False
+        if answer:
+            source = filedialog.askdirectory(title="Select previous manager folder", parent=root)
+            if not source:
+                return False
+            try:
+                old = read_json(Path(source) / "app_config.json")
+                if engine_is_listening(old) or service_state() != "not installed":
+                    raise ValueError("Stop the old Engine and remove its Windows service from the old Control Panel first. "
+                                     "Do not delete the old folder. You can re-enable the service after import.")
+                # Check previous game PIDs, without killing any process.
+                pids = Path(source) / "running_servers.json"
+                if pids.exists():
+                    for pid in read_json(pids).values():
+                        if not pid:
+                            continue
+                        result = subprocess.run(["tasklist", "/FI", f"PID eq {int(pid)}", "/FO", "CSV"],
+                                                capture_output=True, text=True,
+                                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                        if result.returncode or f',"{int(pid)}",' in result.stdout:
+                            raise ValueError("Stop all old dedicated servers before importing.")
+                migrate_installation(source, BASE_DIR)
+                messagebox.showinfo("Import complete",
+                    "Your old files are untouched. Settings and server data were copied.\n"
+                    "Review manual commands and external paths, then sync dedicated files from the Dashboard.\n"
+                    "Press Start / Restart Engine to activate this installation.", parent=root)
+            except (OSError, ValueError, TypeError) as exc:
+                messagebox.showerror("Import not completed", str(exc), parent=root)
+                return False
+        else:
+            save_config(load_config())
+    marker.touch()
+    return True
+
+try:
+    if not first_launch():
+        root.destroy()
+        raise SystemExit(0)
+except OSError as exc:
+    messagebox.showerror("Setup error", str(exc), parent=root)
+    raise SystemExit(1)
+config = load_config()
+root.deiconify()
 root.title(f"EVO Web Server Manager Control Panel {APP_VERSION}")
 root.resizable(False, False)
 pad = {"padx": 8, "pady": 6}

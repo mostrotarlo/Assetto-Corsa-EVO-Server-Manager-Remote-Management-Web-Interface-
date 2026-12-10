@@ -156,6 +156,9 @@
 </div>
 
 <div class="wrap">
+  {% for category, message in get_flashed_messages(with_categories=true) %}
+    <p style="padding:10px;background:{{ '#412424' if category == 'error' else '#173d24' }}">{{ message }}</p>
+  {% endfor %}
 
   <div class="actions">
     <a class="btn primary" href="{{ BASE_PATH }}/add">Add Server</a>
@@ -179,6 +182,7 @@
           </div>
 
           <div class="meta">ID: {{s.id}}</div>
+          <div class="meta">Dedicated: {{ s.dedicated_version }}{% if s.update_available %} — update available{% endif %}</div>
 
           {% if s.running %}
             <div class="meta">PID: {{s.pid}}</div>

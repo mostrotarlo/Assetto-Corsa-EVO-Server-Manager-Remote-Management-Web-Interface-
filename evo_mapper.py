@@ -1,3 +1,10 @@
+ASSIST_KEYS = ("automatic_gearbox", "automatic_clutch", "manual_ignition",
+               "automatic_clutch_on_start", "automatic_pit_limiter", "automatic_blip",
+               "automatic_lights", "automatic_wipers", "ideal_line", "standing_start_assist",
+               "automatic_drs")
+FREE = "RacingSetting_FREE"
+
+
 def build_serverconfig(server):
     return {
         "server_tcp_listener_port": int(server.get("tcp_port", 9700)),
@@ -41,7 +48,7 @@ def _time_of_day(server, prefix):
     }
 
 
-def build_seasondefinition(server):
+def build_seasondefinition(server, modern=False):
     game_type = server.get("game_type", "GameModeType_PRACTICE")
 
     game_config = {
@@ -85,7 +92,19 @@ def build_seasondefinition(server):
             game_config["requires_refuelling"] = bool(server.get("mandatory_pitstop_refuel", False))
             game_config["pit_window"] = int(server.get("pit_window_time", 600))
 
-    return {
+        if modern:
+            game_config["race_start_mode"] = server.get("race_start_mode", "Standing_Grid")
+    elif game_type == "GameModeType_FREEROAM":
+        if not modern:
+            raise ValueError("Free Roam requires the updated Dedicated Server")
+        game_config = {
+            "freeroam_time_of_day": _time_of_day(server, "freeroam"),
+            "freeroam_traffic_mode": server.get("freeroam_traffic_mode", "FreeRoamTrafficMode_Standard"),
+            "freeroam_traffic_quantity": server.get("freeroam_traffic_quantity", "FreeRoamTrafficQuantity_Medium"),
+            "freeroam_enable_traffic_collisions": bool(server.get("freeroam_enable_traffic_collisions", True)),
+            "freeroam_spawn_park": int(server.get("freeroam_spawn_park", 0)),
+        }
+    season = {
         "game_type": game_type,
         "event": {
             "track": server.get("track", "Imola"),
@@ -96,6 +115,19 @@ def build_seasondefinition(server):
         "export_json": bool(server.get("export_json", False)),
         "game_config": game_config,
         "weather_type": server.get("weather", "GameModeSelectionWeatherType_CLEAR"),
-        "weather_behaviour": server.get("weather_behavior", "GameModeSelectionWeatherBehaviour_STATIC"),
+        "weather_behaviour": ("GameModeSelectionWeatherBehaviour_STATIC" if game_type == "GameModeType_FREEROAM"
+                              else server.get("weather_behavior", "GameModeSelectionWeatherBehaviour_STATIC")),
         "initial_grip": server.get("initial_grip", "InitialGrip_GREEN")
     }
+    if modern:
+        assists = {key: server.get(key, "RacingSetting_OFF" if key == "automatic_drs" else FREE) for key in ASSIST_KEYS}
+        strength = float(server.get("stability_control", 0)) / 100
+        bypass = bool(server.get("stability_control_bypass", True))
+        assists.update(type="AssistPresetListType_CUSTOM",
+                       stability_control_min=0 if bypass else strength,
+                       stability_control_max=1 if bypass else strength,
+                       stability_control=0 if bypass else strength,
+                       # Match Kunos launcher conversion; UI is a percentage.
+                       damage_rate=(100 - float(server.get("damage_rate", 100))) / 100)
+        season["asssist_preset"] = assists
+    return season

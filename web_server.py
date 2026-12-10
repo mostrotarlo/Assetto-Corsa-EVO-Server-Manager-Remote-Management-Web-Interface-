@@ -1,4 +1,10 @@
-from flask import Flask, request, redirect, session, render_template, send_file, abort
+from flask import Flask, request, redirect, session, render_template, send_file, abort, flash
+from pathlib import Path
+import socket
+import ctypes
+import tempfile
+import logging
+from functools import wraps
 import os
 import sys
 import json
@@ -18,7 +24,10 @@ if os.name == "nt":
     CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW
 
 from evo_encoder import encode_evo_payload
-from evo_mapper import build_serverconfig, build_seasondefinition
+from evo_mapper import build_serverconfig, build_seasondefinition, ASSIST_KEYS, FREE
+from server_content import (EVENT_FILES, supports_010, server_dirs, sync_content, selected_event,
+                            merged_catalog, read_json, write_json, sha256)
+from mod_catalog import mods_folder, register_installed_mod
 
 def resource_path(relative_path):
     """Path for bundled resources in PyInstaller and normal source mode."""
@@ -48,6 +57,134 @@ WATCHDOG_THREAD_STARTED = False
 WEB_SERVER = None
 WEB_SERVER_LOCK = threading.Lock()
 WEB_STOP_REQUESTED = False
+SERVER_OPERATIONS = threading.RLock()
+
+def serialized(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        with SERVER_OPERATIONS:
+            return fn(*args, **kwargs)
+    return wrapper
+
+def allowed_ports(data):
+    for field in ("tcp_port", "udp_port", "http_port"):
+        if not 1 <= int(data.get(field, 0)) <= 65535:
+            raise ValueError("Invalid " + field)
+    if int(data["tcp_port"]) == int(data["http_port"]):
+        raise ValueError("Game TCP and HTTP ports must be different")
+
+def free_ports(data):
+    allowed_ports(data)
+    for field, protocol in (("tcp_port", socket.SOCK_STREAM),
+                            ("udp_port", socket.SOCK_DGRAM), ("http_port", socket.SOCK_STREAM)):
+        with socket.socket(socket.AF_INET, protocol) as probe:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                probe.bind(("0.0.0.0", int(data[field])))
+            except OSError as exc:
+                raise ValueError(f"{field}: port {data[field]} is unavailable: {exc}") from exc
+
+def running_dedicated_paths():
+    """Identify actual game processes even if the saved PID file is stale."""
+    if os.name != "nt":
+        return set(), False
+    import csv
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD,
+                                                  wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
+    kernel.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    output = subprocess.check_output(["tasklist", "/FI", "IMAGENAME eq AssettoCorsaEVOServer.exe",
+                                     "/FO", "CSV", "/NH"], text=True, creationflags=CREATE_NO_WINDOW)
+    paths, unknown = set(), False
+    for row in csv.reader(output.splitlines()):
+        if len(row) < 2 or row[0].lower() != "assettocorsaevoserver.exe":
+            continue
+        handle = kernel.OpenProcess(0x1000, False, int(row[1]))
+        if not handle:
+            unknown = True
+            continue
+        try:
+            buffer = ctypes.create_unicode_buffer(32768)
+            length = wintypes.DWORD(len(buffer))
+            if kernel.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(length)):
+                paths.add(os.path.normcase(os.path.abspath(buffer.value)))
+            else:
+                unknown = True
+        finally:
+            kernel.CloseHandle(handle)
+    return paths, unknown
+
+def archive_dedicated_log(server_id, data):
+    """Kunos may truncate its log on every boot; keep the previous history."""
+    old = Path(effective_log_file_path(server_id, data))
+    if old.is_file() and old.stat().st_size:
+        archive = Path(server_path(server_id)) / "log_history"
+        archive.mkdir(exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        fd, name = tempfile.mkstemp(prefix=stamp + "-", suffix=".txt", dir=archive)
+        os.close(fd)
+        try:
+            shutil.copy2(old, name)
+        except Exception:
+            os.unlink(name)
+            raise
+
+def allocate_ports():
+    used_tcp, used_udp = set(), set()
+    for folder in server_dirs(SERVERS_DIR):
+        data = read_json(folder / "server.json")
+        used_tcp.update(int(data.get(k, 0)) for k in ("tcp_port", "http_port"))
+        used_udp.add(int(data.get("udp_port", 0)))
+    for n in range(1000):
+        data = {"tcp_port": 9700+n, "udp_port": 9700+n, "http_port": 8080+n}
+        if data["tcp_port"] in used_tcp or data["http_port"] in used_tcp or data["udp_port"] in used_udp:
+            continue
+        try:
+            free_ports(data)
+            return data
+        except ValueError:
+            continue
+    raise ValueError("No free default port combination found")
+
+def validate_server(server_id, data):
+    allowed_ports(data)
+    folder = server_path(server_id)
+    mode = data.get("game_type")
+    if mode not in EVENT_FILES:
+        raise ValueError("Unsupported event type")
+    event = selected_event(folder, data)
+    if event is None:
+        raise ValueError("Select a valid track for this event type")
+    if not 1 <= int(data.get("max_players", 0)) <= int(event["max_pit_slot"]):
+        raise ValueError(f"Max Players must be between 1 and {event['max_pit_slot']} for this event")
+    data = dict(data)
+    data["event_name"] = event["event_name"]
+    data["track_length"] = event["track_length"]
+    if data.get("race_start_mode", "Standing_Grid") not in ("Standing_Grid", "RollingStart_Short", "RollingStart_Full"):
+        raise ValueError("Invalid race start mode")
+    if mode == "GameModeType_RACE_WEEKEND" and not event.get("is_rolling_start_allowed"):
+        data["race_start_mode"] = "Standing_Grid"
+    if mode == "GameModeType_FREEROAM":
+        if not 0 <= int(data.get("freeroam_spawn_park", 0)) < len(event.get("spawns", [])):
+            raise ValueError("Select a valid Free Roam spawn")
+        if data.get("freeroam_traffic_mode", "FreeRoamTrafficMode_Standard") not in ("FreeRoamTrafficMode_Standard", "FreeRoamTrafficMode_Realistic"):
+            raise ValueError("Invalid traffic mode")
+        if data.get("freeroam_traffic_quantity", "FreeRoamTrafficQuantity_Medium") not in tuple("FreeRoamTrafficQuantity_"+x for x in ("Off","Low","Medium","High")):
+            raise ValueError("Invalid traffic quantity")
+    for key in ASSIST_KEYS:
+        if data.get(key, FREE) not in ("RacingSetting_ON", "RacingSetting_OFF", FREE):
+            raise ValueError("Invalid assist: " + key)
+    for key, default in (("stability_control", 0), ("damage_rate", 100)):
+        if not 0 <= float(data.get(key, default)) <= 100:
+            raise ValueError("Invalid percentage: " + key)
+    if not data.get("cars"):
+        raise ValueError("Select at least one car")
+    return data
 
 
 # ============================================================
@@ -100,14 +237,18 @@ def save_pids(data):
 
 
 def is_pid_running(pid):
+    if not pid:
+        return False
     try:
         out = subprocess.check_output(
-            ["tasklist", "/FI", f"PID eq {pid}"],
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
             text=True,
             stderr=subprocess.DEVNULL,
             creationflags=CREATE_NO_WINDOW
         )
-        return str(pid) in out
+        import csv
+        return any(len(row) > 1 and row[0].lower() == "assettocorsaevoserver.exe" and row[1] == str(pid)
+                   for row in csv.reader(out.splitlines()))
     except Exception:
         return False
 
@@ -121,6 +262,7 @@ def save_restart_log(data):
         json.dump(data, f, indent=2)
 
 
+@serialized
 def start_server_process(server_id, data=None):
     """Start one EVO server and remember its current PID.
 
@@ -130,6 +272,13 @@ def start_server_process(server_id, data=None):
     if data is None:
         data = load_server(server_id)
 
+    old_pid = load_pids().get(server_id)
+    if old_pid and is_pid_running(old_pid):
+        return old_pid
+    if not data.get("custom_command"):
+        data = validate_server(server_id, data)
+        free_ports(data)
+    archive_dedicated_log(server_id, data)
     command_line = build_start_command(server_id, data)
 
     proc = subprocess.Popen(
@@ -137,7 +286,8 @@ def start_server_process(server_id, data=None):
         cwd=server_path(server_id),
         creationflags=CREATE_NO_WINDOW,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL
+        stderr=subprocess.DEVNULL,
+        close_fds=True
     )
 
     pids = load_pids()
@@ -177,36 +327,32 @@ def watchdog_loop():
         now = time.time()
 
         if cfg.get("watchdog_enabled"):
-            pids = load_pids()
-            restart_log = load_restart_log()
-
-            for sid, pid in list(pids.items()):
-                if not os.path.exists(server_config_path(sid)):
-                    pids.pop(sid, None)
-                    continue
-
-                if pid and is_pid_running(pid):
-                    continue
-
-                attempts = [t for t in restart_log.get(sid, []) if now - float(t) <= window_sec]
-                if len(attempts) >= max_restarts:
-                    restart_log[sid] = attempts
-                    continue
-
-                try:
-                    data = load_server(sid)
-                    new_pid = start_server_process(sid, data)
-                    pids[sid] = new_pid
-                    attempts.append(now)
-                    restart_log[sid] = attempts
-                except Exception:
-                    pass
-
-            save_pids(pids)
-            save_restart_log(restart_log)
-
+            watchdog_check(now, max_restarts, window_sec)
         time.sleep(max(5, interval))
 
+@serialized
+def watchdog_check(now, max_restarts, window_sec):
+    pids = load_pids()
+    restart_log = load_restart_log()
+    for sid, pid in list(pids.items()):
+        if not re.fullmatch(r"server_\d+", sid) or not os.path.exists(server_config_path(sid)):
+            pids.pop(sid, None)
+            continue
+        if pid and is_pid_running(pid):
+            continue
+        attempts = [t for t in restart_log.get(sid, []) if now - float(t) <= window_sec]
+        if len(attempts) >= max_restarts:
+            restart_log[sid] = attempts
+            continue
+        attempts.append(now)
+        restart_log[sid] = attempts
+        try:
+            data = load_server(sid)
+            pids[sid] = start_server_process(sid, data)
+        except Exception:
+            pass
+    save_pids(pids)
+    save_restart_log(restart_log)
 
 def start_watchdog_thread_once():
     global WATCHDOG_THREAD_STARTED
@@ -222,6 +368,8 @@ def start_watchdog_thread_once():
 # ============================================================
 
 def server_path(server_id):
+    if not re.fullmatch(r"server_\d+", str(server_id)):
+        abort(404)
     return os.path.join(SERVERS_DIR, server_id)
 
 
@@ -323,8 +471,7 @@ def load_server(server_id):
 
 
 def save_server(server_id, data):
-    with open(server_config_path(server_id), "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    write_json(server_config_path(server_id), data)
 
 
 def create_default_server(server_id, cfg):
@@ -541,11 +688,9 @@ def dash():
     pids = load_pids()
     servers = []
 
-    for sid in sorted(os.listdir(SERVERS_DIR), key=server_number):
-        spath = server_path(sid)
-
-        if not os.path.isdir(spath):
-            continue
+    for folder in server_dirs(SERVERS_DIR):
+        sid = folder.name
+        spath = str(folder)
 
         cfg_path = server_config_path(sid)
 
@@ -557,11 +702,17 @@ def dash():
         pid = pids.get(sid)
         running = bool(pid and is_pid_running(pid))
 
+        source_exe = Path(app.config["CFG"].get("evo_path", "")) / "AssettoCorsaEVOServer.exe"
+        target_exe = Path(spath) / "AssettoCorsaEVOServer.exe"
+        update_available = bool(source_exe.is_file() and target_exe.is_file() and
+                                sha256(source_exe) != sha256(target_exe))
         servers.append({
             "id": sid,
             "name": data.get("name", sid),
             "running": running,
-            "pid": pid
+            "pid": pid,
+            "dedicated_version": "0.10+" if supports_010(spath) else "Legacy (pre-0.10)",
+            "update_available": update_available
         })
 
     return render_template("index.html", servers=servers)
@@ -572,6 +723,7 @@ def dash():
 # ============================================================
 
 @app.route("/server/<server_id>/clone")
+@serialized
 def clone_server(server_id):
     if not session.get("ok"):
         return redirect(url("/"))
@@ -586,15 +738,15 @@ def clone_server(server_id):
         i += 1
     new_id = f"server_{i}"
     destination = server_path(new_id)
-    shutil.copytree(source_path, destination)
+    ports = allocate_ports()
+    shutil.copytree(source_path, destination, ignore=shutil.ignore_patterns("result", "results", "logs", "log_history", "serverConfig"))
 
     data = load_server(server_id)
     data["id"] = new_id
     data["name"] = f"{data.get('name', server_id)} (Copy)"
-    data["tcp_port"] = 9700 + i - 1
-    data["udp_port"] = 9700 + i - 1
-    data["http_port"] = 8080 + i - 1
+    data.update(ports)
     result_path = os.path.abspath(os.path.join(destination, "result"))
+    os.makedirs(result_path, exist_ok=True)
     data["results_path"] = result_path + "\\"
     data["log_file_path"] = default_log_file_path(new_id)
     data["custom_command"] = ""
@@ -612,6 +764,7 @@ def clone_server(server_id):
     return redirect(url("/dash"))
 
 @app.route("/add")
+@serialized
 def add():
     if not session.get("ok"):
         return redirect(url("/"))
@@ -631,11 +784,13 @@ def add():
     if not os.path.isdir(src):
         return "EVO Dedicated Server path not valid"
 
-    shutil.copytree(src, dst)
+    ports = allocate_ports()
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("server.json", "serverConfig", "result", "results", "logs", "log_history"))
 
     os.makedirs(os.path.join(dst, "result"), exist_ok=True)
 
     data = create_default_server(server_id, app.config["CFG"])
+    data.update(ports)
     save_server(server_id, data)
 
     return redirect(url("/dash"))
@@ -669,6 +824,14 @@ def server_settings(server_id):
     cars_data = load_json_file(os.path.join(base, "cars.json"), {"cars": []})
     practice_events = load_json_file(os.path.join(base, "events_practice.json"), {"events": []})
     race_events = load_json_file(os.path.join(base, "events_race_weekend.json"), {"events": []})
+    freeroam_events = load_json_file(os.path.join(base, "events_freeroam.json"), {"events": []})
+    # Keep the original stored event intact until explicitly saved, but present
+    # a valid equivalent when an older configuration paired practice and race.
+    event = selected_event(base, data)
+    if event:
+        data["event_name"] = event["event_name"]
+        data["track_length"] = event["track_length"]
+    cars_data = merged_catalog(cars_data, {}, data.get("cars", []))
 
     selected_car_names = {
         c.get("car_name")
@@ -686,6 +849,11 @@ def server_settings(server_id):
         cars=cars_data.get("cars", []),
         practice_events=practice_events.get("events", []),
         race_events=race_events.get("events", []),
+        freeroam_events=freeroam_events.get("events", []),
+        modern=supports_010(base),
+        assist_keys=ASSIST_KEYS,
+        mod_files=sorted(p.name for p in mods_folder().glob("*.kspkg")),
+        mod_directory=str(mods_folder()),
         selected_car_names=selected_car_names,
         selected_car_map=selected_car_map,
         default_log_file_path=default_log_file_path(server_id)
@@ -693,6 +861,7 @@ def server_settings(server_id):
 
 
 @app.route("/server/<server_id>/settings/save", methods=["POST"])
+@serialized
 def save_settings(server_id):
     if not session.get("ok"):
         return redirect(url("/"))
@@ -706,6 +875,8 @@ def save_settings(server_id):
     data["max_players"] = int(request.form.get("max_players", data.get("max_players", 8)))
 
     data["cycle"] = request.form.get("cycle") == "on"
+    data["export_json"] = request.form.get("export_json") == "on"
+    data["local_server"] = request.form.get("local_server") == "on" if supports_010(server_path(server_id)) else data.get("local_server", False)
     data["netcode_update_interval"] = int(request.form.get("netcode_update_interval", data.get("netcode_update_interval", 55)))
 
     data["driver_password"] = request.form.get("driver_password", "")
@@ -767,6 +938,20 @@ def save_settings(server_id):
     data["mandatory_pitstop_refuel"] = data["mandatory_pitstop"] and request.form.get("mandatory_pitstop_refuel") == "on"
     data["mandatory_pitstop_tyre_change"] = data["mandatory_pitstop"] and request.form.get("mandatory_pitstop_tyre_change") == "on"
     data["pit_window_time"] = int(request.form.get("pit_window_time", data.get("pit_window_time", 600)) or 600)
+    if supports_010(server_path(server_id)):
+        data["race_start_mode"] = request.form.get("race_start_mode", "Standing_Grid")
+        for key in ASSIST_KEYS:
+            data[key] = request.form.get(key, "RacingSetting_OFF" if key == "automatic_drs" else FREE)
+        data["stability_control_bypass"] = request.form.get("stability_control_bypass") == "on"
+        data["stability_control"] = float(request.form.get("stability_control", 0))
+        data["damage_rate"] = float(request.form.get("damage_rate", 100))
+        data["freeroam_hour"] = int(request.form.get("freeroam_hour", 16))
+        data["freeroam_minute"] = int(request.form.get("freeroam_minute", 0))
+        data["freeroam_time_multiplier"] = int(request.form.get("freeroam_time_multiplier", 1))
+        data["freeroam_spawn_park"] = int(request.form.get("freeroam_spawn_park", 0))
+        data["freeroam_traffic_mode"] = request.form.get("freeroam_traffic_mode", "FreeRoamTrafficMode_Standard")
+        data["freeroam_traffic_quantity"] = request.form.get("freeroam_traffic_quantity", "FreeRoamTrafficQuantity_Medium")
+        data["freeroam_enable_traffic_collisions"] = request.form.get("freeroam_enable_traffic_collisions") == "on"
 
     selected_cars = request.form.getlist("selected_cars")
     cars = []
@@ -783,7 +968,12 @@ def save_settings(server_id):
 
     data["cars"] = cars
 
-    save_server(server_id, data)
+    try:
+        data = validate_server(server_id, data)
+        save_server(server_id, data)
+    except (ValueError, OSError) as exc:
+        flash(str(exc), "error")
+        return redirect(url(f"/server/{server_id}/settings"))
 
     return redirect(url(f"/server/{server_id}/settings"))
 
@@ -856,8 +1046,10 @@ def download_result_json(server_id, filename):
 
 
 def build_generated_command(server_id, data):
+    data = validate_server(server_id, data)
     serverconfig = encode_evo_payload(build_serverconfig(data))
-    seasondefinition = encode_evo_payload(build_seasondefinition(data))
+    modern = supports_010(server_path(server_id))
+    seasondefinition = encode_evo_payload(build_seasondefinition(data, modern))
     exe = server_exe_path(server_id)
 
     parts = [
@@ -875,7 +1067,9 @@ def build_generated_command(server_id, data):
             os.makedirs(log_dir, exist_ok=True)
         parts.extend(["-log_file", quote_command_arg(log_file_path)])
 
-    extra_arguments = " ".join((data.get("extra_arguments") or "").split())
+    extra_arguments = (data.get("extra_arguments") or "").strip()
+    if data.get("local_server") and modern and "-no_lobby" not in extra_arguments.split():
+        parts.append("-no_lobby")
     if extra_arguments:
         parts.append(extra_arguments)
 
@@ -891,8 +1085,6 @@ def build_start_command(server_id, data):
     - a full command including AssettoCorsaEVOServer.exe
     """
     manual = (data.get("custom_command") or "").strip()
-    manual = " ".join(manual.split())
-
     if manual:
         if manual.startswith("-"):
             return f'"{server_exe_path(server_id)}" {manual}'
@@ -911,7 +1103,11 @@ def server_command(server_id):
 
     data = load_server(server_id)
 
-    generated = build_generated_command(server_id, data)
+    try:
+        generated = build_generated_command(server_id, data)
+    except (ValueError, OSError) as exc:
+        flash(str(exc), "error")
+        return redirect(url(f"/server/{server_id}/settings"))
     active = build_start_command(server_id, data)
 
     if (data.get("custom_command") or "").strip():
@@ -930,6 +1126,7 @@ def server_command(server_id):
 # ============================================================
 
 @app.route("/server/<server_id>/start")
+@serialized
 def start_server(server_id):
     if not session.get("ok"):
         return redirect(url("/"))
@@ -943,7 +1140,11 @@ def start_server(server_id):
         return redirect(url(f"/server/{server_id}"))
 
     data = load_server(server_id)
-    start_server_process(server_id, data)
+    try:
+        start_server_process(server_id, data)
+    except (ValueError, OSError) as exc:
+        flash(str(exc), "error")
+        return redirect(url("/dash"))
 
     if request.args.get("next") == "dash":
         return redirect(url("/dash"))
@@ -952,6 +1153,7 @@ def start_server(server_id):
 
 
 @app.route("/server/<server_id>/stop")
+@serialized
 def stop_server(server_id):
     if not session.get("ok"):
         return redirect(url("/"))
@@ -959,7 +1161,7 @@ def stop_server(server_id):
     pids = load_pids()
     pid = pids.get(server_id)
 
-    if pid:
+    if pid and is_pid_running(pid):
         try:
             subprocess.run(
                 ["taskkill", "/PID", str(pid), "/F"],
@@ -971,6 +1173,9 @@ def stop_server(server_id):
         except Exception:
             pass
 
+    if pid and is_pid_running(pid):
+        flash("Server could not be stopped", "error")
+        return redirect(url("/dash"))
     pids.pop(server_id, None)
     save_pids(pids)
 
@@ -1031,6 +1236,7 @@ def delete_server_do(server_id):
 
 
 @app.route("/sync_servers")
+@serialized
 def sync_servers():
     if not session.get("ok"):
         return redirect(url("/"))
@@ -1039,27 +1245,51 @@ def sync_servers():
     if not os.path.isdir(src):
         return "Main EVO Dedicated Server folder is not valid"
 
-    ignore_names = {"server.json", "result", "results", "logs", "__pycache__"}
-
-    def ignore_func(directory, names):
-        return [n for n in names if n in ignore_names]
-
-    for sid in os.listdir(SERVERS_DIR):
-        dst = server_path(sid)
-        if os.path.isdir(dst):
-            shutil.copytree(src, dst, dirs_exist_ok=True, ignore=ignore_func)
-
+    pids = load_pids()
+    try:
+        paths, unknown = running_dedicated_paths()
+    except (OSError, subprocess.SubprocessError) as exc:
+        flash(f"Unable to verify running dedicated processes: {exc}", "error")
+        return redirect(url("/dash"))
+    for dst in server_dirs(SERVERS_DIR):
+        if unknown or is_pid_running(pids.get(dst.name)) or os.path.normcase(str((dst/"AssettoCorsaEVOServer.exe").resolve())) in paths:
+            flash(f"{dst.name}: running, skipped. Stop it before updating.", "error")
+            continue
+        try:
+            backup = sync_content(src, dst)
+            flash(f"{dst.name}: files synchronized. Custom cars preserved. Backup: {backup.name}", "success")
+        except (ValueError, OSError, KeyError) as exc:
+            flash(f"{dst.name}: update failed: {exc}", "error")
     return redirect(url("/dash"))
+
+@app.route("/server/<server_id>/mods/import", methods=["POST"])
+@serialized
+def import_mod(server_id):
+    if not session.get("ok"):
+        return redirect(url("/"))
+    if not re.fullmatch(r"server_\d+", server_id) or not os.path.isfile(server_config_path(server_id)):
+        abort(404)
+    try:
+        if is_pid_running(load_pids().get(server_id)):
+            raise ValueError("Stop this server before registering a mod.")
+        presets = register_installed_mod(request.form.get("mod_package", ""),
+                                         server_path(server_id), app.config["CFG"]["evo_path"])
+        flash("Imported: " + ", ".join(presets) + ". Select the cars and save settings.", "success")
+    except (ValueError, OSError, KeyError) as exc:
+        flash(str(exc), "error")
+    return redirect(url(f"/server/{server_id}/settings"))
 
 
 @app.route("/start_all")
+@serialized
 def start_all_servers():
     if not session.get("ok"):
         return redirect(url("/"))
 
     pids = load_pids()
 
-    for sid in os.listdir(SERVERS_DIR):
+    for folder in server_dirs(SERVERS_DIR):
+        sid = folder.name
         if os.path.isdir(server_path(sid)) and os.path.exists(server_config_path(sid)):
             old_pid = pids.get(sid)
 
@@ -1067,7 +1297,10 @@ def start_all_servers():
                 continue
 
             data = load_server(sid)
-            start_server_process(sid, data)
+            try:
+                start_server_process(sid, data)
+            except (OSError, ValueError) as exc:
+                flash(f"{sid}: {exc}", "error")
 
     # start_server_process already saves the updated PID list.
 
@@ -1075,6 +1308,7 @@ def start_all_servers():
 
 
 @app.route("/stop_all")
+@serialized
 def stop_all_servers():
     if not session.get("ok"):
         return redirect(url("/"))
@@ -1082,6 +1316,9 @@ def stop_all_servers():
     pids = load_pids()
 
     for sid, pid in list(pids.items()):
+        if not is_pid_running(pid):
+            pids.pop(sid, None)
+            continue
         try:
             subprocess.run(
                 ["taskkill", "/PID", str(pid), "/F"],
@@ -1093,6 +1330,10 @@ def stop_all_servers():
         except Exception:
             pass
 
-    save_pids({})
+        if not is_pid_running(pid):
+            pids.pop(sid, None)
+        else:
+            flash(f"{sid}: unable to stop", "error")
+    save_pids(pids)
 
     return redirect(url("/dash"))

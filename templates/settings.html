@@ -236,6 +236,9 @@
 </head>
 
 <body>
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <p style="padding:10px;background:{{ '#412424' if category == 'error' else '#173d24' }}">{{ message }}</p>
+{% endfor %}
 
 <form method="post" action="{{ BASE_PATH }}/server/{{server.id}}/settings/save">
 
@@ -290,7 +293,8 @@
       </select>
 
       <label>Max Players:</label>
-      <input name="max_players" type="number" value="{{ server.max_players }}">
+      <input id="maxPlayers" name="max_players" type="number" min="1" value="{{ server.max_players }}">
+      <p id="capacityHint" class="muted"></p>
 
       <label>Netcode Update Interval:</label>
       <input name="netcode_update_interval" type="number" value="{{ server.netcode_update_interval|default(55) }}">
@@ -329,6 +333,10 @@
 
       <label>Results save folder:</label>
       <input name="results_path" value="{{ server.results_path }}">
+      <label class="checkbox-line"><input name="export_json" type="checkbox" {% if server.export_json %}checked{% endif %}> Export session results as JSON</label>
+      {% if modern %}
+      <label class="checkbox-line"><input name="local_server" type="checkbox" {% if server.local_server %}checked{% endif %}> Local server (LAN only, no online lobby)</label>
+      {% endif %}
 
       <label>Results POST URL:</label>
       <input name="results_post_url" value="{{ server.results_post_url|default('') }}">
@@ -394,6 +402,9 @@ or the full command including AssettoCorsaEVOServer.exe. If empty, this manager 
               {% if server.game_type == "GameModeType_RACE_WEEKEND" %}selected{% endif %}>
               Race Weekend
             </option>
+            {% if modern %}
+            <option value="GameModeType_FREEROAM" {% if server.game_type == 'GameModeType_FREEROAM' %}selected{% endif %}>Free Roam</option>
+            {% endif %}
           </select>
         </div>
 
@@ -410,7 +421,7 @@ or the full command including AssettoCorsaEVOServer.exe. If empty, this manager 
       <div class="row">
         <div>
           <label>Weather Behaviour:</label>
-          <select name="weather_behavior">
+          <select name="weather_behavior" id="weatherBehavior">
             <option value="GameModeSelectionWeatherBehaviour_STATIC"
               {% if server.weather_behavior == "GameModeSelectionWeatherBehaviour_STATIC" %}selected{% endif %}>
               Static
@@ -444,7 +455,7 @@ or the full command including AssettoCorsaEVOServer.exe. If empty, this manager 
           {% for e in practice_events %}
             {% set val = e.track ~ "|" ~ e.layout ~ "|" ~ e.event_name ~ "|" ~ e.track_length %}
             <option value="{{ val }}"
-              data-type="practice"
+               data-type="practice" data-capacity="{{ e.max_pit_slot }}" data-rolling="0"
               {% if server.track == e.track and server.layout == e.layout and server.event_name == e.event_name %}selected{% endif %}>
               {{ e.track }} | {{ e.layout }} | {{ e.event_name }} | {{ e.track_length }}m
             </option>
@@ -455,16 +466,53 @@ or the full command including AssettoCorsaEVOServer.exe. If empty, this manager 
           {% for e in race_events %}
             {% set val = e.track ~ "|" ~ e.layout ~ "|" ~ e.event_name ~ "|" ~ e.track_length %}
             <option value="{{ val }}"
-              data-type="race"
+               data-type="race" data-capacity="{{ e.max_pit_slot }}" data-rolling="{{ 1 if e.is_rolling_start_allowed else 0 }}"
               {% if server.track == e.track and server.layout == e.layout and server.event_name == e.event_name %}selected{% endif %}>
               {{ e.track }} | {{ e.layout }} | {{ e.event_name }} | {{ e.track_length }}m
             </option>
           {% endfor %}
         </optgroup>
+        {% if modern %}
+        <optgroup label="Free Roam">
+          {% for e in freeroam_events %}
+            <option value="{{ e.track }}|{{ e.layout }}|{{ e.event_name }}|{{ e.track_length }}"
+                    data-type="freeroam" data-capacity="{{ e.max_pit_slot }}" data-rolling="0"
+                    {% if server.track == e.track and server.layout == e.layout and server.event_name == e.event_name %}selected{% endif %}>
+              {{ e.track }} — {{ e.layout }} ({{ e.max_pit_slot }} players)
+            </option>
+          {% endfor %}
+        </optgroup>
+        {% endif %}
 
       </select>
 
       <h2 style="margin-top:14px;">Cars:</h2>
+      <div class="session-box">
+        <h3>Import Car Mod</h3>
+        <p class="muted">Copy the .kspkg to the Engine's mods folder: {{ mod_directory }}. Stop this server first, then register its presets. Existing mods are preserved during synchronization.</p>
+        {% if mod_files %}
+          <select name="mod_package">{% for package in mod_files %}<option>{{ package }}</option>{% endfor %}</select>
+          <button type="submit" formaction="{{ BASE_PATH }}/server/{{ server.id }}/mods/import" formmethod="post" formnovalidate>Import installed mod</button>
+        {% else %}<p class="muted">No .kspkg packages detected in this account's folder.</p>{% endif %}
+      </div>
+      {% if modern %}
+      <details class="session-box">
+        <summary>Driving Assists</summary>
+        {% for key in assist_keys %}
+          <label>{{ key.replace('_', ' ')|title }}</label>
+          <select name="{{ key }}">
+            {% for choice in ('FREE', 'OFF', 'ON') %}
+            <option value="RacingSetting_{{ choice }}" {% if server.get(key,'RacingSetting_OFF' if key == 'automatic_drs' else 'RacingSetting_FREE') == 'RacingSetting_' ~ choice %}selected{% endif %}>{{ choice|title }}</option>
+            {% endfor %}
+          </select>
+        {% endfor %}
+        <label class="checkbox-line"><input type="checkbox" name="stability_control_bypass" {% if server.stability_control_bypass|default(true) %}checked{% endif %}> Let drivers choose stability control</label>
+        <label>Forced stability control [%]</label>
+        <input name="stability_control" type="number" min="0" max="100" value="{{ server.stability_control|default(0) }}">
+        <label>Damage rate [%] (Kunos launcher scale)</label>
+        <input name="damage_rate" type="number" min="0" max="100" value="{{ server.damage_rate|default(100) }}">
+      </details>
+      {% endif %}
 
       <div class="cars-toolbar">
         <input id="carSearch" placeholder="Search">
@@ -561,7 +609,7 @@ or the full command including AssettoCorsaEVOServer.exe. If empty, this manager 
 
     <!-- RIGHT PANEL -->
     <section class="panel">
-      <div class="session-box">
+      <div class="session-box practice-only">
         <h2>Practice:</h2>
         <label>Duration [sec]:</label>
         <input name="practice_length" type="number" value="{{ server.practice_length|default(300) }}">
@@ -583,6 +631,38 @@ or the full command including AssettoCorsaEVOServer.exe. If empty, this manager 
         <input name="practice_overtime" type="number" value="{{ server.practice_overtime|default(server.overtime|default(10)) }}">
       </div>
 
+      {% if modern %}
+      <div class="session-box freeroam-only">
+        <h2>Free Roam:</h2>
+        <label>Hour of the day</label>
+        <input name="freeroam_hour" type="number" min="0" max="23" value="{{ server.freeroam_hour|default(16) }}">
+        <label>Minute</label>
+        <input name="freeroam_minute" type="number" min="0" max="59" value="{{ server.freeroam_minute|default(0) }}">
+        <label>Time multiplier</label>
+        <input name="freeroam_time_multiplier" type="number" min="1" value="{{ server.freeroam_time_multiplier|default(1) }}">
+        <label>Spawn / starting location</label>
+        <select name="freeroam_spawn_park">
+          {% if freeroam_events %}
+          {% for spawn in freeroam_events[0].spawns %}
+          <option value="{{ loop.index0 }}" {% if server.freeroam_spawn_park|default(0)|int == loop.index0 %}selected{% endif %}>{{ spawn.name }} ({{ spawn.max_pit_slot }} slots)</option>
+          {% endfor %}
+          {% endif %}
+        </select>
+        <label>Traffic behaviour</label>
+        <select name="freeroam_traffic_mode">
+          {% for mode in ('Standard','Realistic') %}
+          <option value="FreeRoamTrafficMode_{{ mode }}" {% if server.freeroam_traffic_mode|default('FreeRoamTrafficMode_Standard') == 'FreeRoamTrafficMode_' ~ mode %}selected{% endif %}>{{ mode }}</option>
+          {% endfor %}
+        </select>
+        <label>Traffic quantity</label>
+        <select name="freeroam_traffic_quantity">
+          {% for quantity in ('Off','Low','Medium','High') %}
+          <option value="FreeRoamTrafficQuantity_{{ quantity }}" {% if server.freeroam_traffic_quantity|default('FreeRoamTrafficQuantity_Medium') == 'FreeRoamTrafficQuantity_' ~ quantity %}selected{% endif %}>{{ quantity }}</option>
+          {% endfor %}
+        </select>
+        <label class="checkbox-line"><input name="freeroam_enable_traffic_collisions" type="checkbox" {% if server.freeroam_enable_traffic_collisions|default(true) %}checked{% endif %}> Enable traffic collisions</label>
+      </div>
+      {% endif %}
       <div class="race-weekend-only">
         <div class="session-box">
           <h2>Qualify:</h2>
@@ -625,6 +705,14 @@ or the full command including AssettoCorsaEVOServer.exe. If empty, this manager 
             <option value="GameModeSelectionDuration_TIME" {% if server.race_duration_type|default('GameModeSelectionDuration_TIME') == 'GameModeSelectionDuration_TIME' %}selected{% endif %}>Time</option>
             <option value="GameModeSelectionDuration_LAPS" {% if server.race_duration_type|default('GameModeSelectionDuration_TIME') == 'GameModeSelectionDuration_LAPS' %}selected{% endif %}>Laps</option>
           </select>
+          {% if modern %}
+          <label>Start Mode</label>
+          <select id="raceStartMode" name="race_start_mode">
+            {% for value, label in [('Standing_Grid','Standing Grid'),('RollingStart_Short','Rolling Start Short'),('RollingStart_Full','Rolling Start Full')] %}
+              <option value="{{ value }}" {% if server.race_start_mode|default('Standing_Grid') == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          {% endif %}
           <div class="row">
             <div><label>Hour of the day:</label><input name="race_hour" type="number" min="0" max="23" value="{{ server.race_hour|default(16) }}"></div>
             <div><label>Minute:</label><input name="race_minute" type="number" min="0" max="59" value="{{ server.race_minute|default(0) }}"></div>
@@ -749,11 +837,45 @@ or the full command including AssettoCorsaEVOServer.exe. If empty, this manager 
   filters.forEach(f => f.addEventListener("change", applyCarFilters));
 
   function updateSessionVisibility() {
-    const isWeekend = document.getElementById("gameType").value === "GameModeType_RACE_WEEKEND";
+    const mode = document.getElementById("gameType").value;
+    const isWeekend = mode === "GameModeType_RACE_WEEKEND";
+    const isFreeRoam = mode === "GameModeType_FREEROAM";
+    const type = isWeekend ? "race" : isFreeRoam ? "freeroam" : "practice";
+    const track = document.getElementById("trackSelect");
+    Array.from(track.options).forEach(option => {
+      option.hidden = option.dataset.type !== type;
+      option.disabled = option.hidden;
+    });
+    if (!track.selectedOptions.length || track.selectedOptions[0].disabled) {
+      const next = Array.from(track.options).find(o => !o.disabled);
+      if (next) track.value = next.value;
+    }
+    document.querySelectorAll(".freeroam-only").forEach(el => el.style.display = isFreeRoam ? "block" : "none");
+    document.querySelectorAll(".practice-only").forEach(el => el.style.display = isFreeRoam ? "none" : "block");
     document.querySelectorAll(".race-weekend-only").forEach(el => {
       el.style.display = isWeekend ? "block" : "none";
     });
+    const weather = document.getElementById("weatherBehavior");
+    if (isFreeRoam) weather.value = "GameModeSelectionWeatherBehaviour_STATIC";
+    weather.disabled = isFreeRoam;
+    updateTrackLimits();
   }
+  function updateTrackLimits() {
+    const chosen = document.getElementById("trackSelect").selectedOptions[0];
+    if (!chosen) return;
+    const capacity = Number(chosen.dataset.capacity);
+    const players = document.getElementById("maxPlayers");
+    if (capacity > 0) {
+      players.max = capacity;
+      document.getElementById("capacityHint").textContent = "Event capacity: " + capacity + " players";
+    }
+    const start = document.getElementById("raceStartMode");
+    if (start) {
+      start.disabled = chosen.dataset.rolling !== "1";
+      if (start.disabled) start.value = "Standing_Grid";
+    }
+  }
+  document.getElementById("trackSelect").addEventListener("change", updateTrackLimits);
 
   document.getElementById("gameType").addEventListener("change", updateSessionVisibility);
   updateSessionVisibility();

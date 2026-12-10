@@ -2,9 +2,25 @@
 
 A simple and powerful web interface to manage **Assetto Corsa EVO Dedicated Servers**.
 
-## Version 1.5.0
+## Version 1.6.0 — EVO 0.10
 
-This experimental branch separates the application into two programs that must
+- Free Roam with spawn selection, traffic behaviour, quantity and collisions.
+- Rolling starts, driving assists, stability and damage settings.
+- Local server (LAN) mode and JSON result export.
+- First launch can import a previous installation into an empty folder.
+- Safe dedicated-server synchronization preserves custom car entries and user data.
+- Previous dedicated logs are archived in each server's log_history before restart.
+- Import Car Mod registers mechanical presets from installed KSPKG packages.
+
+Stop all old servers and the old Engine before upgrading. If migrating to a
+different folder, remove the old service first and enable it again from the new
+Control Panel. Keep the original folder as a backup. Do not run two managers
+against the same game ports.
+
+For an in-place update, the installer preserves settings, servers, results,
+logs and mods. Old executables are backed up.
+
+The application consists of two programs that must
 remain in the same folder:
 
 - `EVO Web Server Manager Control Panel.exe` contains the Windows configuration
@@ -27,12 +43,12 @@ Keep the application in a permanent writable folder before installing the
 service. Moving or renaming the Engine executable afterwards will break the
 registered service path.
 
-### Update from v1.4.x
+### Update from v1.4.x or v1.5.x
 
-Run `EVO Web Server Manager v1.5.0 Installer.exe`, select the folder containing
+Run `EVO Web Server Manager v1.6.0 Installer.exe`, select the folder containing
 the previous version and confirm the migration. The installer preserves
 `app_config.json`, `servers`, logs and results; it copies the new Control Panel,
-Engine and PDF manual, then removes only recognized legacy v1.4 executables.
+Engine and PDF manual, retaining existing executables for rollback.
 
 👉 No configuration needed  
 👉 Just run the `.exe` and start your server  
@@ -65,6 +81,12 @@ Engine and PDF manual, then removes only recognized legacy v1.4 executables.
 http://127.0.0.1:5000
 
 4. Login and start managing your servers
+
+### Easy setup guide / Guida facile
+
+For a very simple, step-by-step setup guide in Italian and English, see:
+
+**[EVO WEB SERVER MANAGER - GUIDA FACILE IT-EN.md](EVO%20WEB%20SERVER%20MANAGER%20-%20GUIDA%20FACILE%20IT-EN.md)**
 
 ---
 
