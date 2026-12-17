@@ -642,12 +642,16 @@ or the full command including AssettoCorsaEVOServer.exe. If empty, this manager 
         <input name="freeroam_time_multiplier" type="number" min="1" value="{{ server.freeroam_time_multiplier|default(1) }}">
         <label>Spawn / starting location</label>
         <select name="freeroam_spawn_park">
+          {% if random_spawn or server.freeroam_spawn_park|default(0)|int == -1 %}
+          <option value="-1" {% if server.freeroam_spawn_park|default(0)|int == -1 %}selected{% endif %}>Random spawn point{% if not random_spawn %} (requires 0.10.2+){% endif %}</option>
+          {% endif %}
           {% if freeroam_events %}
           {% for spawn in freeroam_events[0].spawns %}
           <option value="{{ loop.index0 }}" {% if server.freeroam_spawn_park|default(0)|int == loop.index0 %}selected{% endif %}>{{ spawn.name }} ({{ spawn.max_pit_slot }} slots)</option>
           {% endfor %}
           {% endif %}
         </select>
+        <p class="muted">{% if random_spawn %}Random spawn distributes drivers across parking areas.{% else %}Random spawn requires Dedicated Server 0.10.2 or newer.{% endif %} Set Max Players separately. Above 24 is experimental.</p>
         <label>Traffic behaviour</label>
         <select name="freeroam_traffic_mode">
           {% for mode in ('Standard','Realistic') %}

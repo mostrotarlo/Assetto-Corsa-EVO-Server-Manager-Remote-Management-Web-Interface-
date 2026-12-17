@@ -181,7 +181,7 @@ root = tk.Tk()
 root.withdraw()
 
 def first_launch():
-    marker = Path(BASE_DIR) / ".setup-v1.6.0"
+    marker = Path(BASE_DIR) / ".setup-v1.6.1"
     if marker.exists():
         return True
     current = Path(BASE_DIR) / "app_config.json"
@@ -192,7 +192,7 @@ def first_launch():
             messagebox.showerror("Existing installation", "app_config.json is invalid. Restore it from a backup first.", parent=root)
             return False
         if not messagebox.askokcancel("Existing installation",
-            "Existing settings and servers were found. Keep them and continue with v1.6.0?\n"
+            "Existing settings and servers were found. Keep them and continue with v1.6.1?\n"
             "No servers, logs or mods will be removed.", parent=root):
             return False
     else:

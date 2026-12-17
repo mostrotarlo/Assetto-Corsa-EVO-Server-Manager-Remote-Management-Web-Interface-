@@ -1,4 +1,4 @@
-"""Build the v1.6.0 user manual PDF."""
+"""Build the v1.6.1 user manual PDF."""
 
 from pathlib import Path
 from reportlab.lib import colors
@@ -9,14 +9,14 @@ from reportlab.lib.units import mm
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 ROOT = Path(__file__).resolve().parent
-OUTPUT = ROOT / "dist" / "EVO-Web-Server-Manager-v1.6.0" / "EVO Web Server Manager Manual.pdf"
+OUTPUT = ROOT / "dist" / "EVO-Web-Server-Manager-v1.6.1" / "EVO Web Server Manager Manual.pdf"
 
 
 def footer(canvas, doc):
     canvas.saveState()
     canvas.setFont("Helvetica", 8)
     canvas.setFillColor(colors.HexColor("#666666"))
-    canvas.drawString(18 * mm, 12 * mm, "EVO Web Server Manager v1.6.0")
+    canvas.drawString(18 * mm, 12 * mm, "EVO Web Server Manager v1.6.1")
     canvas.drawRightString(192 * mm, 12 * mm, f"Page {doc.page}")
     canvas.restoreState()
 
@@ -43,11 +43,11 @@ def numbered(items):
 
 story = [
     Spacer(1, 35 * mm), p("EVO Web Server Manager", "TitleCenter"),
-    p("User Manual - Version 1.6.0", "Subtitle"), Spacer(1, 12 * mm),
+    p("User Manual - Version 1.6.1", "Subtitle"), Spacer(1, 12 * mm),
     p("Remote management and Windows service launcher for Assetto Corsa EVO Dedicated Server.", "Note"),
     Spacer(1, 35 * mm), p("Developed by Fabio Lombardi", "Subtitle"), PageBreak(),
-    p("1. What is new in version 1.6.0", "H1Red"),
-    p("Version 1.6.0 supports EVO 0.10: Free Roam, traffic, rolling starts, driver assists and local servers. The separate background Engine keeps running when the desktop window is closed."),
+    p("1. What is new in version 1.6.1", "H1Red"),
+    p("Version 1.6.1 supports EVO 0.10.2: Free Roam, traffic, rolling starts, driver assists and local servers. The separate background Engine keeps running when the desktop window is closed."),
     *bullets([
         "Control Panel: edits application settings and starts, stops or restarts the Engine.",
         "Engine: runs the web interface, watchdog and dedicated-server processes without a desktop window.",
@@ -60,13 +60,13 @@ story = [
     p("2. Updating from a previous version", "H1Red"),
     *bullets([
         "Stop all dedicated servers and close the old manager.",
-        "For an in-place update run the v1.6.0 Installer. For a new folder open the Control Panel and select Yes to import a previous installation.",
+        "For an in-place update run the v1.6.1 Installer. For a new folder open the Control Panel and select Yes to import a previous installation.",
         "Select the folder containing the previous installation.",
         "Confirm the summary. The installer copies the two new executables and this manual.",
         "app_config.json, servers, logs and results are not deleted or overwritten.",
         "Old executables are retained for rollback. To migrate to a new folder, remove the old Windows service first, then re-enable it in the new Control Panel.",
     ]), PageBreak(),
-    p("2A. Riavvio dopo l'aggiornamento alla 1.6.0", "H1Red"),
+    p("2A. Riavvio dopo l'aggiornamento alla 1.6.1", "H1Red"),
     p("Dopo aver completato l'installazione, segui questa sequenza nell'ordine indicato."),
     *numbered([
         "Apri soltanto <b>EVO Web Server Manager Control Panel.exe</b>.",
@@ -82,7 +82,7 @@ story = [
     ]),
     p("<b>IMPORTANTE: non aprire manualmente Engine.exe.</b> Il Control Panel avvia il motore nella modalità corretta. Puoi chiudere il Control Panel dopo l'avvio: il pannello web e i server rimarranno attivi. Non occorre riavviare Windows.", "Note"),
     PageBreak(),
-    p("2B. Restart after upgrading to 1.6.0", "H1Red"),
+    p("2B. Restart after upgrading to 1.6.1", "H1Red"),
     p("After installation is complete, follow these steps in order."),
     *numbered([
         "Open only <b>EVO Web Server Manager Control Panel.exe</b>.",
@@ -159,7 +159,7 @@ story.extend([
     p("10. EVO 0.10 features", "H1Red"),
     *bullets([
         "Stop the game servers, update Kunos Dedicated Server through Steam and select Sync Dedicated Server Files. Existing server settings, results, logs and custom car catalogue entries are preserved. Changed files are backed up.",
-        "For Free Roam select Eifel, a starting location, time, traffic behaviour and quantity. Choose whether traffic collisions are enabled. The event supports up to 24 players.",
+        "For Free Roam select Eifel, a starting location, time, traffic behaviour and quantity. Choose whether traffic collisions are enabled. Choose Random spawn point on 0.10.2+ to spread arrivals. Set Max Players separately: up to 500 on supported builds, experimental above 24.",
         "For a Race Weekend choose Standing Grid, Rolling Start Short or Rolling Start Full, when the event supports it.",
         "Driving Assists lets you set driver aid permissions, stability control and damage rate. Free permits driver choice.",
         "Local server prevents registration in the online lobby. Use it for LAN testing.",
@@ -173,6 +173,6 @@ story.extend([
 OUTPUT.parent.mkdir(parents=True, exist_ok=True)
 doc = SimpleDocTemplate(str(OUTPUT), pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
                         topMargin=18 * mm, bottomMargin=20 * mm,
-                        title="EVO Web Server Manager v1.6.0 User Manual", author="Fabio Lombardi")
+                        title="EVO Web Server Manager v1.6.1 User Manual", author="Fabio Lombardi")
 doc.build(story, onFirstPage=footer, onLaterPages=footer)
 print(OUTPUT)

@@ -28,6 +28,7 @@ from evo_mapper import build_serverconfig, build_seasondefinition, ASSIST_KEYS, 
 from server_content import (EVENT_FILES, supports_010, server_dirs, sync_content, selected_event,
                             merged_catalog, read_json, write_json, sha256)
 from mod_catalog import mods_folder, register_installed_mod
+from server_content import dedicated_release, supports_random_spawn
 
 def resource_path(relative_path):
     """Path for bundled resources in PyInstaller and normal source mode."""
@@ -170,7 +171,10 @@ def validate_server(server_id, data):
     if mode == "GameModeType_RACE_WEEKEND" and not event.get("is_rolling_start_allowed"):
         data["race_start_mode"] = "Standing_Grid"
     if mode == "GameModeType_FREEROAM":
-        if not 0 <= int(data.get("freeroam_spawn_park", 0)) < len(event.get("spawns", [])):
+        spawn = int(data.get("freeroam_spawn_park", 0))
+        if spawn == -1 and not supports_random_spawn(folder):
+            raise ValueError("Random spawn point requires Dedicated Server 0.10.2 or newer. Sync files or select a parking area.")
+        if spawn != -1 and not 0 <= spawn < len(event.get("spawns", [])):
             raise ValueError("Select a valid Free Roam spawn")
         if data.get("freeroam_traffic_mode", "FreeRoamTrafficMode_Standard") not in ("FreeRoamTrafficMode_Standard", "FreeRoamTrafficMode_Realistic"):
             raise ValueError("Invalid traffic mode")
@@ -711,7 +715,7 @@ def dash():
             "name": data.get("name", sid),
             "running": running,
             "pid": pid,
-            "dedicated_version": "0.10+" if supports_010(spath) else "Legacy (pre-0.10)",
+            "dedicated_version": dedicated_release(spath) or ("0.10+" if supports_010(spath) else "Legacy (pre-0.10)"),
             "update_available": update_available
         })
 
@@ -850,6 +854,7 @@ def server_settings(server_id):
         practice_events=practice_events.get("events", []),
         race_events=race_events.get("events", []),
         freeroam_events=freeroam_events.get("events", []),
+        random_spawn=supports_random_spawn(base),
         modern=supports_010(base),
         assist_keys=ASSIST_KEYS,
         mod_files=sorted(p.name for p in mods_folder().glob("*.kspkg")),

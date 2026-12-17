@@ -1,5 +1,5 @@
 # EVO WEB SERVER MANAGER
-## Versione / Version 1.6.0 — EVO 0.10
+## Versione / Version 1.6.1 — EVO 0.10.2
 ## Guida facile passo passo / Easy step-by-step guide
 
 Questa guida spiega come installare e configurare **EVO Web Server Manager**. Non è la guida del Server Launcher Kunos.
@@ -10,13 +10,13 @@ This guide explains how to install and configure **EVO Web Server Manager**. It 
 
 # ITALIANO
 
-## Aggiornamento 1.6.0: prima apertura e nuove funzioni
+## Aggiornamento 1.6.1: prima apertura e nuove funzioni
 
 1. Ferma tutti i server e il motore della vecchia installazione.
-2. Se mantieni la stessa cartella, usa l'installer 1.6.0. I dati restano nella loro posizione originale.
+2. Se mantieni la stessa cartella, usa l'installer 1.6.1. I dati restano nella loro posizione originale.
 3. Se preferisci una nuova cartella, rimuovi prima il vecchio servizio Windows tramite il vecchio pannello. Estrai i due nuovi eseguibili nella nuova cartella, apri Control Panel e scegli **Yes** alla richiesta di importazione. Seleziona la vecchia cartella. Vengono copiati configurazione, server, cataloghi mod, risultati e log. La vecchia cartella non viene cancellata. Verifica eventuali percorsi esterni e comandi manuali. Riabilita la modalità servizio se necessario.
 4. Aggiorna il dedicated da Steam, apri la Dashboard con il nuovo Engine, ferma tutti i server e premi **Sync Dedicated Server Files**. I server attivi vengono saltati. Vengono aggiornati solo i file ufficiali, mantenendo le auto personalizzate. Le copie di sicurezza finiscono in `dedicated_backups`.
-5. Apri Settings: seleziona **Free Roam**, Eifel e un punto di partenza. Scegli orario, quantità e comportamento del traffico e collisioni. Non superare 24 giocatori.
+5. Apri Settings: seleziona **Free Roam**, Eifel e un punto di partenza. Scegli orario, quantità e comportamento del traffico e collisioni. Con la 0.10.2 scegli **Random spawn point** per distribuire i piloti tra i parcheggi, oppure mantieni un punto fisso. Imposta **Max Players** separatamente: fino a 500 se supportati, oltre 24 è sperimentale.
 6. Per Race Weekend scegli **Start Mode** (Standing Grid, Rolling Start Short, Rolling Start Full).
 7. In **Driving Assists** scegli Free (scelta del pilota), Off oppure On, e imposta stabilità e danni secondo la scala del launcher.
 8. Per una sessione LAN seleziona Local server; il manager aggiunge `-no_lobby`.
@@ -63,7 +63,7 @@ L'installazione mantiene:
 - risultati;
 - file di log.
 
-### Riavvio dopo l'aggiornamento alla 1.6.0 — sequenza obbligatoria
+### Riavvio dopo l'aggiornamento alla 1.6.1 — sequenza obbligatoria
 
 Una volta completata l'installazione, segui questi passaggi nell'ordine indicato:
 
@@ -439,13 +439,13 @@ Attiva **Restore previously running servers on startup**. I server devono essere
 
 # ENGLISH
 
-## Version 1.6.0: first launch and new features
+## Version 1.6.1: first launch and new features
 
 1. Stop all servers and the old Engine.
-2. For an in-place update, run the v1.6.0 installer. Existing data stays where it is.
+2. For an in-place update, run the v1.6.1 installer. Existing data stays where it is.
 3. For a new folder, first remove the old Windows service via the old Control Panel. Extract both executables into the new folder and open Control Panel. Choose **Yes** to import, select the old folder. Settings, servers, mod catalogues, logs and results are copied; the old folder is not deleted. Review external paths and manual command overrides. Re-enable Service mode if needed.
 4. After updating the official dedicated server via Steam, open the new Dashboard, stop all servers and click **Sync Dedicated Server Files**. Running servers are skipped. Only official files are updated; custom car entries are retained. Rollback copies are stored in `dedicated_backups`.
-5. Select **Free Roam**, Eifel and a spawn location in Settings. Set time, traffic behaviour, quantity and collisions. Maximum: 24 players.
+5. Select **Free Roam**, Eifel and a spawn location in Settings. Set time, traffic behaviour, quantity and collisions. On 0.10.2+ choose **Random spawn point** to spread arrivals across parking areas or keep a fixed location. Set **Max Players** separately: up to 500 when supported, experimental above 24.
 6. For Race Weekend select **Start Mode** (Standing Grid, Rolling Start Short, Rolling Start Full).
 7. Open **Driving Assists** and select Free (driver choice), Off or On; set stability and damage using the launcher scale.
 8. For LAN sessions tick Local server; the manager adds `-no_lobby`.
@@ -478,7 +478,7 @@ Do not use a temporary folder. Do not move or rename the folder after installing
 
 The installer preserves application settings, created servers, configurations, results and logs.
 
-### Restart after upgrading to 1.6.0 — required sequence
+### Restart after upgrading to 1.6.1 — required sequence
 
 After installation, follow these steps in order:
 

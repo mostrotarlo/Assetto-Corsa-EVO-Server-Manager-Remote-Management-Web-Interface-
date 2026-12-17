@@ -1,4 +1,4 @@
-"""Graphical migration installer for EVO Web Server Manager v1.5.0."""
+"""Graphical migration installer for EVO Web Server Manager v1.6.1."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
-APP_VERSION = "v1.6.0"
+APP_VERSION = "v1.6.1"
 NEW_FILES = (
     "EVO Web Server Manager Control Panel.exe",
     "EVO Web Server Manager Engine.exe",

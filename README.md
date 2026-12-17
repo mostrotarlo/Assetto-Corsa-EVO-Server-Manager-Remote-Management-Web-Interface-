@@ -2,9 +2,10 @@
 
 A simple and powerful web interface to manage **Assetto Corsa EVO Dedicated Servers**.
 
-## Version 1.6.0 — EVO 0.10
+## Version 1.6.1 — EVO 0.10.2
 
-- Free Roam with spawn selection, traffic behaviour, quantity and collisions.
+- Free Roam: choose Random spawn point on Dedicated Server 0.10.2+ or keep a fixed parking area. Max Players is separate (up to 500 where supported, experimental above 24).
+- The dashboard reads each installed dedicated server version directly from its executable.
 - Rolling starts, driving assists, stability and damage settings.
 - Local server (LAN) mode and JSON result export.
 - First launch can import a previous installation into an empty folder.
@@ -43,9 +44,9 @@ Keep the application in a permanent writable folder before installing the
 service. Moving or renaming the Engine executable afterwards will break the
 registered service path.
 
-### Update from v1.4.x or v1.5.x
+### Update from v1.4.x, v1.5.x or v1.6.0
 
-Run `EVO Web Server Manager v1.6.0 Installer.exe`, select the folder containing
+Run `EVO Web Server Manager v1.6.1 Installer.exe`, select the folder containing
 the previous version and confirm the migration. The installer preserves
 `app_config.json`, `servers`, logs and results; it copies the new Control Panel,
 Engine and PDF manual, retaining existing executables for rollback.

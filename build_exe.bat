@@ -10,7 +10,7 @@ if exist ".build-venv\Scripts\python.exe" set "PYTHON=.build-venv\Scripts\python
 "%PYTHON%" -m pip install pyinstaller
 "%PYTHON%" -m pip install reportlab
 
-set "OUT=dist\EVO-Web-Server-Manager-v1.6.0"
+set "OUT=dist\EVO-Web-Server-Manager-v1.6.1"
 if not exist "%OUT%" mkdir "%OUT%"
 
 "%PYTHON%" -m PyInstaller ^
@@ -48,7 +48,7 @@ if errorlevel 1 goto :failed
   --clean ^
   --onefile ^
   --windowed ^
-  --name "EVO Web Server Manager v1.6.0 Installer" ^
+  --name "EVO Web Server Manager v1.6.1 Installer" ^
   --distpath "%OUT%" ^
   --add-data "%OUT%\EVO Web Server Manager Control Panel.exe;payload" ^
   --add-data "%OUT%\EVO Web Server Manager Engine.exe;payload" ^

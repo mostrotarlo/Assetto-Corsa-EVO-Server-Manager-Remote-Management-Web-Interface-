@@ -1,5 +1,7 @@
 """Non-destructive dedicated server content updates and migration."""
 import hashlib
+import mmap
+from functools import lru_cache
 import json
 import os
 import re
@@ -45,6 +47,24 @@ def sha256(path):
 
 def supports_010(folder):
     return (Path(folder) / "events_freeroam.json").is_file()
+
+@lru_cache(maxsize=128)
+def _release(path, mtime_ns, size):
+    with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as binary:
+        match = re.search(rb"(?<![\d.])(\d+\.\d+\.\d+)\+release\.\d+", binary)
+        return match[1].decode("ascii") if match else None
+
+def dedicated_release(folder):
+    path = Path(folder) / "AssettoCorsaEVOServer.exe"
+    try:
+        stat = path.stat()
+        return _release(path, stat.st_mtime_ns, stat.st_size)
+    except (OSError, ValueError):
+        return None
+
+def supports_random_spawn(folder):
+    version = dedicated_release(folder)
+    return bool(version and tuple(map(int, version.split("."))) >= (0, 10, 2) and supports_010(folder))
 
 def merged_catalog(official, existing, selected=()):
     result = dict(official)

@@ -110,6 +110,29 @@ class UpgradeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             web.validate_server("server_1",dict(data,max_players=25))
 
+    def test_random_spawn(self):
+        sync_content(self.source, self.s)
+        data = dict(self.cfg, game_type="GameModeType_FREEROAM", track="Eifel",
+                    layout="Freeroam", event_name="Freeroam", freeroam_spawn_park=-1)
+        exe = self.s / "AssettoCorsaEVOServer.exe"
+        exe.write_bytes(b"0.10.1+release.112")
+        with self.assertRaisesRegex(ValueError, "Random spawn"):
+            web.validate_server("server_1", data)
+        exe.write_bytes(b"build 0.10.2+release.122")
+        self.assertEqual(web.dedicated_release(self.s), "0.10.2")
+        write_json(self.s / "server.json", data)
+        with web.app.test_client() as c:
+            with c.session_transaction() as session:
+                session["ok"] = True
+            self.assertIn(b'value="-1" selected>Random spawn point', c.get("/server/server_1/settings").data)
+        cmd = web.build_generated_command("server_1", data)
+        token = cmd.split("-seasondefinition ")[1].split()[0]
+        payload = json.loads(zlib.decompress(base64.b64decode(token+"="*(-len(token)%4))[4:]))
+        self.assertEqual(payload["game_config"]["freeroam_spawn_park"], -1)
+        for invalid in (-2, 1):
+            with self.assertRaises(ValueError):
+                web.validate_server("server_1", dict(data, freeroam_spawn_park=invalid))
+
     def test_routes(self):
         sync_content(self.source,self.s)
         (self.servers/".gitkeep").touch()
